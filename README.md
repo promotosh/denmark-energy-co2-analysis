@@ -216,6 +216,3 @@ install.packages(c(
 
 ---
 
-<p align="center">
-  Made at <strong>NHH Norwegian School of Economics</strong> · ENE434 Energy Industry Analytics · Spring 2025
-</p>

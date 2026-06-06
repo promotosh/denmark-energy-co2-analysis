@@ -1,0 +1,388 @@
+---
+title: "FINALTERM PAPER"
+output:
+  pdf_document: default
+  html_document: default
+date: "2025-04-02"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# LOAD LIBRARIES-----------------------------------------------------------------------------------------------
+
+```{r}
+library(readr)
+library(tidyverse)  
+library(lubridate)
+library(ggplot2)
+library(AER)
+library(dplyr)
+library(zoo)
+library(quantreg)
+
+
+
+
+```
+
+# SECTION A------------------------------------------------------------------------------------------------------
+
+# datasets 
+
+# consumption dataset DK1
+
+
+```{r}
+
+consumption_df_DK1 <- list.files(path="C:/Users/prba6/Downloads/DATA/ELECTRICITY CONSUMPTION DATA/CONSUMPTION DK1", full.names = TRUE) %>% 
+  lapply(read_csv) %>% 
+  bind_rows
+glimpse(consumption_df_DK1)
+
+```
+
+
+# consumption dataset DK2
+
+```{r}
+consumption_df_DK2 <- list.files(path = "C:/Users/prba6/Downloads/DATA/ELECTRICITY CONSUMPTION DATA/CONSUMPTION DK2", 
+                                full.names = TRUE) %>% 
+  lapply(read_csv) %>% 
+  bind_rows() 
+```
+
+
+
+# price dataset DK1
+
+
+```{r}
+file_location = "C:/Users/prba6/Downloads/DATA/ELECTRICITY PRICE DATA/Elspotprices DK1.csv"
+price_df_DK1 <- read_csv2(file_location)
+glimpse(price_df_DK1)
+  
+```
+
+
+# price dk2
+
+```{r}
+file_location2 = "C:/Users/prba6/Downloads/DATA/ELECTRICITY PRICE DATA/Elspotprices DK2.csv"
+price_df_DK2 <- read_csv2(file_location2)
+glimpse(price_df_DK2)
+  
+```
+
+
+# wind power production
+
+# wind power DK1
+
+```{r}
+wind_df_DK1 <- suppressMessages({
+  list.files(
+    path = "C:/Users/prba6/Downloads/DATA/WIND AND SOLAR DATA/WIND AND SOLAR DK1",
+    full.names = TRUE
+  ) %>%
+    map_df(~ read_csv(.x, col_types = cols(.default = "c"))) %>%
+    type_convert()
+})
+```
+
+
+```{r}
+names(wind_df_DK1)
+```
+
+
+
+# wind power dk2
+
+```{r}
+wind_df_DK2 <- suppressMessages({
+  list.files(
+    path = "C:/Users/prba6/Downloads/DATA/WIND AND SOLAR DATA/WIND AND SOLAR DK2",
+    full.names = TRUE
+  ) %>%
+    map_df(~ read_csv(.x, col_types = cols(.default = "c"))) %>%
+    type_convert()
+})
+```
+
+
+```{r}
+head(wind_df_DK1)
+```
+
+
+
+# temperature data DK1
+
+```{r}
+temperature_df_DK1 <- read.csv("C:/Users/prba6/Downloads/DATA/TEMPERATURE DATA/aarhus_temperature.csv")
+
+```
+
+
+
+# temperature data DK2
+
+
+```{r}
+temperature_df_DK2 <- read.csv("C:/Users/prba6/Downloads/DATA/TEMPERATURE DATA/copenhagen_temperature.csv")
+```
+
+
+
+# data 
+
+
+
+# ANALYSIS DK1
+
+
+
+# merge datasets DK1
+
+```{r}
+
+library(dplyr)
+library(tidyr)
+library(purrr) # For reduce
+library(lubridate) # For dmy_hm, as_datetime
+
+# Make sure your initial dataframes like consumption_df_DK1, etc., are loaded here
+
+# --- 1. Process consumption data (DK1) - ADD ZONE HERE ---
+consumption <- consumption_df_DK1 %>%
+  select(
+    Time = `Time (CET/CEST)`,
+    Consumption = `Actual Total Load [MW] - BZN|DK1` # Correcting typo 'Consumtion'
+  ) %>%
+  mutate(
+    Time = dmy_hm(sub(" - .*", "", Time)),
+    zone = "DK1" # --- ADD THE ZONE COLUMN *AFTER* SELECTING ---
+  ) %>%
+  filter(!is.na(Time)) %>%
+  mutate(Time = as.POSIXct(Time, tz = "UTC")) # Ensure UTC for merging
+
+# 2. Process price data (DK1) - ADD ZONE HERE
+priceSpot <- price_df_DK1 %>%
+  select(
+    Time = HourDK,
+    Price=SpotPriceEUR
+  ) %>%
+  mutate(
+    Time = as.POSIXct(Time, tz = "UTC"),
+    zone = "DK1" # --- ADD THE ZONE COLUMN HERE ---
+  )
+
+# 3. Process temperature data (DK1) - ADD ZONE HERE
+temperature <- temperature_df_DK1 %>%
+  select(
+    Time = Time..CET.CEST.,
+    Temperature = Temperature...C.
+  ) %>%
+  mutate(
+    Time = dmy_hm(sub(" - .*", "", Time)),
+    zone = "DK1" # --- ADD THE ZONE COLUMN HERE ---
+  ) %>%
+  filter(!is.na(Time)) %>%
+  mutate(Time = as.POSIXct(Time, tz = "UTC")) # Ensure UTC for merging
+
+# 4. Process wind data (DK1) - ADD ZONE HERE
+wind <- wind_df_DK1 %>%
+  transmute( # transmute is good if you want to drop other cols
+    Time = dmy_hm(sub(" - .*", "", `MTU (CET/CEST)`)),
+    Solar_Current = as.numeric(na_if(`Generation - Solar [MW] Current / BZN|DK1`, "n/e")),
+    WindOnshore_Current = as.numeric(na_if(`Generation - Wind Onshore [MW] Current / BZN|DK1`, "n/e")),
+    WindOffshore_Current = as.numeric(na_if(`Generation - Wind Offshore [MW] Current / BZN|DK1`, "n/e"))
+  ) %>%
+  mutate(zone = "DK1") %>% # --- ADD THE ZONE COLUMN HERE ---
+  filter(!is.na(Time)) %>%
+  mutate(Time = as.POSIXct(Time, tz = "UTC")) # Ensure UTC for merging
+
+
+# 5. Merge all datasets
+# Now merge using both Time AND Zone. This is correct for panel data structure.
+DK1_final_data <- reduce(
+  list(
+    consumption, # Use the dataframes that now have the zone column
+    priceSpot,
+    temperature,
+    wind # Using the combined wind_solar df
+  ),
+  full_join,
+  by = c("Time", "zone") # --- JOIN BY BOTH TIME AND ZONE ---
+) %>%
+  arrange(zone, Time) # Arrange by both for clarity
+# distinct(Time, .keep_all = TRUE) is usually not needed if Time and zone are unique identifiers after joins.
+# Only use distinct if you suspect duplicate rows based on Time and zone, which could indicate data issues.
+
+
+# Clean up intermediate dataframes
+rm(consumption, priceSpot, temperature, wind) # Make sure these are only the temporary ones
+gc()
+
+# View results
+glimpse(DK1_final_data) # Corrected dataframe name
+head(DK1_final_data, 10)
+tail(DK1_final_data, 10) # Also good to check the end
+
+
+```
+
+
+
+
+# ANALYSIS DK2
+
+# merge dataset DK2
+
+```{r}
+
+# --- Load Necessary Libraries for this section ---
+# install.packages("dplyr")
+# install.packages("tidyr")
+# install.packages("purrr")
+# install.packages("lubridate")
+
+library(dplyr)
+library(tidyr)
+library(purrr) # For reduce
+library(lubridate) # For dmy_hm, as_datetime
+
+# --- Load Raw Data for DK2 ---
+# !! IMPORTANT !! Replace these file paths with the actual paths to your raw data files for DK2.
+# Example:
+# consumption_df_DK2 <- read.csv("path/to/your/consumption_dk2_raw_data.csv")
+# price_df_DK2 <- read.csv("path/to/your/price_dk2_raw_data.csv")
+# temperature_df_DK2 <- read.csv("path/to/your/temperature_dk2_raw_data.csv")
+# wind_df_DK2 <- read.csv("path/to/your/wind_solar_dk2_raw_data.csv") # Assuming wind_df_DK2 contains both wind and solar
+
+
+# --- Process and Merge Data for DK2 (Add Zone = "DK2") ---
+
+# 1. Process consumption data (DK2) - Add Zone
+consumption_DK2 <- consumption_df_DK2 %>%
+  select(
+    Time = `Time (CET/CEST)`,
+    Consumption = `Actual Total Load [MW] - BZN|DK2`
+  ) %>%
+  mutate(
+    Time = dmy_hm(sub(" - .*", "", Time)),
+    Zone = "DK2" # --- ADD THE ZONE COLUMN HERE ---
+  ) %>%
+  filter(!is.na(Time)) %>%
+  mutate(Time = as.POSIXct(Time, tz = "UTC")) # Ensure UTC for merging
+
+# 2. Process price data (DK2) - Add Zone
+price_DK2 <- price_df_DK2 %>%
+  select(
+    Time = HourDK,
+    Price = SpotPriceEUR
+  ) %>%
+  mutate(
+    Time = as.POSIXct(Time, tz = "UTC"),
+    Zone = "DK2" # --- ADD THE ZONE COLUMN HERE ---
+  )
+
+# 3. Process temperature data (DK2) - Add Zone
+temperature_DK2 <- temperature_df_DK2 %>%
+  select(
+    Time = Time..CET.CEST.,
+    Temp_DK2 = Temperature...C. # Renamed for clarity, assuming this is CPH temp
+  ) %>%
+  mutate(
+    Time = dmy_hm(sub(" - .*", "", Time)),
+    Zone = "DK2" # --- ADD THE ZONE COLUMN HERE ---
+  ) %>%
+  filter(!is.na(Time)) %>%
+  mutate(Time = as.POSIXct(Time, tz = "UTC")) # Ensure UTC for merging
+
+# 4. Process wind and solar data (DK2) - Add Zone
+wind_solar_DK2 <- wind_df_DK2 %>%
+  transmute( # transmute is good if you want to drop other cols
+    Time = dmy_hm(sub(" - .*", "", `MTU (CET/CEST)`)),
+    Solar_Generation = as.numeric(na_if(`Generation - Solar [MW] Current / BZN|DK2`, "n/e")), # Renamed
+    WindOnshore_Generation = as.numeric(na_if(`Generation - Wind Onshore [MW] Current / BZN|DK2`, "n/e")), # Renamed
+    WindOffshore_Generation = as.numeric(na_if(`Generation - Wind Offshore [MW] Current / BZN|DK2`, "n/e")) # Renamed
+  ) %>%
+  mutate(Zone = "DK2") %>% # --- ADD THE ZONE COLUMN HERE (Consistent Case) ---
+  filter(!is.na(Time)) %>%
+  mutate(Time = as.POSIXct(Time, tz = "UTC")) # Ensure UTC for merging
+
+
+# 5. Merge all DK2 datasets by Time and Zone
+# Now merge using both Time AND Zone. This is correct for panel data structure.
+DK2_final_data <- reduce(
+  list(
+    consumption_DK2, # Use the dataframes that now have the zone column
+    price_DK2,
+    temperature_DK2,
+    wind_solar_DK2
+  ),
+  full_join,
+  by = c("Time", "Zone") # --- JOIN BY BOTH TIME AND ZONE ---
+) %>%
+  arrange(Zone, Time) # Arrange by both for clarity
+
+# Clean up intermediate dataframes (optional but good practice)
+rm(consumption_DK2, price_DK2, temperature_DK2, wind_solar_DK2)
+gc()
+
+# --- View results for the merged DK2 data ---
+glimpse(DK2_final_data)
+head(DK2_final_data, 10)
+tail(DK2_final_data, 10)
+
+
+# This 'DK2_final_data' dataframe now contains all variables for DK2,
+# includes the 'Zone' column with "DK2" for every row, and is merged by Time and Zone.
+#
+# You must perform a similar process for your DK1 data to create 'DK1_final_data'
+# with 'Zone = "DK1"'.
+#
+# The next step is to combine DK1_final_data and DK2_final_data using rbind().
+#
+# final_panel_data_hourly <- rbind(DK1_final_data, DK2_final_data)
+#
+# Then proceed with aggregation (if needed) and the GMM analysis steps using the combined data.
+```
+
+
+# panel data preparation
+
+```{r}
+# --- Combine Final Dataframes for DK1 and DK2 (Full Panel Data) ---
+# Assuming DK1_final_data and DK2_final_data are already created
+# using the corrected code snippets from our previous turns.
+
+# Load dplyr if not already loaded
+library(dplyr)
+
+# Use bind_rows to combine the two dataframes
+# bind_rows is part of the dplyr package and is generally safer than
+# base R rbind() when dealing with dataframes that might have slightly
+# different columns (e.g., Temp_DK1 vs Temp_DK2) or different column orders.
+# It will combine rows and fill missing columns with NA where necessary.
+final_panel_data_hourly <- bind_rows(DK1_final_data, DK2_final_data)
+
+# Arrange by Zone and Time to ensure correct panel structure ordering
+final_panel_data_hourly <- final_panel_data_hourly %>%
+  arrange(Zone, Time)
+
+# --- View the structure of the combined panel data ---
+glimpse(final_panel_data_hourly)
+head(final_panel_data_hourly, 10)
+tail(final_panel_data_hourly, 10) # Check the transition point between zones
+
+# You can also check the column names to see how bind_rows handled temp:
+colnames(final_panel_data_hourly)
+
+# Now, 'final_panel_data_hourly' is your single dataset containing all
+# data for both DK1 and DK2, ready for the next steps (aggregation and pdata.frame).
+```
+
